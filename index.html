@@ -2,14 +2,15 @@
 <html lang="pt-BR">
 <head>
     <meta charset="UTF-8">
-    <title>Mini GTA Web - Mundo Aberto</title>
+    <title>Mini GTA Web - Edição Expandida</title>
     <style>
         body {
             margin: 0;
             overflow: hidden;
-            background-color: #111;
+            background-color: #0d1117;
             font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
             color: white;
+            user-select: none;
         }
         canvas {
             display: block;
@@ -18,61 +19,86 @@
             position: absolute;
             top: 15px;
             left: 15px;
-            background: rgba(0, 0, 0, 0.75);
-            padding: 15px;
-            border-radius: 8px;
+            background: rgba(15, 20, 28, 0.85);
+            backdrop-filter: blur(6px);
+            padding: 15px 20px;
+            border-radius: 10px;
             border-left: 4px solid #2ecc71;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.5);
             pointer-events: none;
         }
         #hud h2 {
-            margin: 0 0 10px 0;
-            font-size: 18px;
+            margin: 0 0 8px 0;
+            font-size: 22px;
             color: #2ecc71;
+            letter-spacing: 0.5px;
         }
         #hud p {
-            margin: 5px 0;
+            margin: 4px 0;
             font-size: 14px;
+            color: #ecf0f1;
         }
         #prompt {
             position: absolute;
-            bottom: 30px;
+            bottom: 35px;
             left: 50%;
             transform: translateX(-50%);
-            background: rgba(0, 0, 0, 0.85);
-            padding: 12px 24px;
-            border-radius: 20px;
-            font-size: 16px;
+            background: rgba(15, 20, 28, 0.92);
+            padding: 12px 26px;
+            border-radius: 25px;
+            font-size: 15px;
             font-weight: bold;
             color: #f1c40f;
             display: none;
-            border: 1px solid #f1c40f;
+            border: 2px solid #f1c40f;
+            box-shadow: 0 4px 20px rgba(241, 196, 15, 0.3);
         }
         #controls {
             position: absolute;
             top: 15px;
             right: 15px;
-            background: rgba(0, 0, 0, 0.75);
-            padding: 15px;
-            border-radius: 8px;
+            background: rgba(15, 20, 28, 0.85);
+            backdrop-filter: blur(6px);
+            padding: 14px 18px;
+            border-radius: 10px;
             font-size: 13px;
+            line-height: 1.5;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.5);
+        }
+        #toast {
+            position: absolute;
+            top: 90px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(46, 204, 113, 0.95);
+            color: #111;
+            padding: 12px 24px;
+            border-radius: 8px;
+            font-weight: bold;
+            font-size: 15px;
+            display: none;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.4);
+            z-index: 10;
         }
     </style>
 </head>
 <body>
 
     <div id="hud">
-        <h2>💰 R$ <span id="money">500</span></h2>
-        <p>🏠 Casas: <span id="houses">0</span></p>
+        <h2>💰 R$ <span id="money">800</span></h2>
+        <p>🏠 Imóveis: <span id="houses">0</span> / <span id="total-houses">5</span></p>
         <p>🚗 Estado: <span id="state">A pé</span></p>
-        <p id="mission-text" style="color: #3498db; font-weight: bold;"></p>
+        <p id="mission-text" style="color: #f1c40f; font-weight: bold; margin-top: 8px;"></p>
     </div>
 
     <div id="controls">
         <strong>Controles:</strong><br>
         [W, A, S, D] ou [Setas] - Mover / Dirigir<br>
-        [E] - Entrar/Sair do Veículo, Comprar Casa ou Trabalhar
+        [Espaço] - Freio de Mão (no veículo)<br>
+        [E] - Entrar/Sair, Comprar Casa ou Trabalhar
     </div>
 
+    <div id="toast"></div>
     <div id="prompt">Pressione [E] para interagir</div>
 
     <canvas id="gameCanvas"></canvas>
@@ -84,23 +110,42 @@ const ctx = canvas.getContext('2d');
 canvas.width = window.innerWidth;
 canvas.height = window.innerHeight;
 
-// Configurações do Mundo
-const WORLD_SIZE = 2500;
+// Configurações do Mundo Expandido
+const WORLD_SIZE = 5000;
+const BLOCK_SIZE = 500;
+const ROAD_WIDTH = 110;
 
 // Estado do Jogo
 const game = {
-    money: 500,
+    money: 800,
     housesOwned: 0,
     working: false,
-    deliveryTarget: null
+    deliveryTarget: null,
+    time: 0
 };
+
+// Notificação flutuante (substitui o alert() para não travar o jogo)
+let toastTimeout;
+function showToast(msg, isError = false) {
+    const toast = document.getElementById('toast');
+    toast.innerText = msg;
+    toast.style.background = isError ? 'rgba(231, 76, 60, 0.95)' : 'rgba(46, 204, 113, 0.95)';
+    toast.style.color = isError ? '#fff' : '#111';
+    toast.style.display = 'block';
+    clearTimeout(toastTimeout);
+    toastTimeout = setTimeout(() => {
+        toast.style.display = 'none';
+    }, 3500);
+}
 
 // Jogador
 const player = {
-    x: 1250,
-    y: 1250,
+    x: 2500,
+    y: 2500,
     radius: 14,
-    speed: 4,
+    speed: 4.5,
+    angle: 0,
+    walkCycle: 0,
     color: '#3498db',
     inVehicle: null
 };
@@ -116,50 +161,192 @@ window.addEventListener('keydown', e => {
     if (e.key.toLowerCase() === 'e') handleInteraction();
 });
 window.addEventListener('keyup', e => keys[e.key.toLowerCase()] = false);
-window.addEventListener('blur', clearKeys); // Evita teclas presas se sair da janela
+window.addEventListener('blur', clearKeys);
 
-// Veículos (Carros e Motos)
+// Lago no Sudeste
+const lake = {
+    x: 3650,
+    y: 3650,
+    width: 1150,
+    height: 1150
+};
+
+// Veículos Variados
 const vehicles = [
-    { type: 'carro', x: 1320, y: 1250, width: 32, height: 55, angle: 0, speed: 0, maxSpeed: 9, accel: 0.25, turnSpeed: 0.05, color: '#e74c3c' },
-    { type: 'carro', x: 1100, y: 1400, width: 32, height: 55, angle: 1.5, speed: 0, maxSpeed: 10, accel: 0.3, turnSpeed: 0.055, color: '#f1c40f' },
-    { type: 'moto',  x: 1250, y: 1150, width: 14, height: 34, angle: 0, speed: 0, maxSpeed: 13, accel: 0.4, turnSpeed: 0.08, color: '#9b59b6' },
-    { type: 'moto',  x: 1600, y: 1250, width: 14, height: 34, angle: 3.14, speed: 0, maxSpeed: 13, accel: 0.4, turnSpeed: 0.08, color: '#1abc9c' }
+    { type: 'Esportivo', x: 2560, y: 2450, width: 34, height: 60, angle: 0, speed: 0, maxSpeed: 13.5, accel: 0.35, turnSpeed: 0.055, color: '#e74c3c' },
+    { type: 'Sedan',     x: 2380, y: 2620, width: 34, height: 58, angle: Math.PI / 2, speed: 0, maxSpeed: 10.5, accel: 0.26, turnSpeed: 0.05, color: '#f1c40f' },
+    { type: 'Moto',      x: 2470, y: 2380, width: 14, height: 36, angle: 0, speed: 0, maxSpeed: 14.5, accel: 0.45, turnSpeed: 0.08, color: '#9b59b6' },
+    { type: 'Moto',      x: 3100, y: 2500, width: 14, height: 36, angle: Math.PI, speed: 0, maxSpeed: 14.5, accel: 0.45, turnSpeed: 0.08, color: '#1abc9c' },
+    { type: 'Van',       x: 2500, y: 2880, width: 38, height: 68, angle: 0, speed: 0, maxSpeed: 8.8, accel: 0.2, turnSpeed: 0.042, color: '#ecf0f1' },
+    { type: 'Esportivo', x: 1500, y: 1520, width: 34, height: 60, angle: -Math.PI / 2, speed: 0, maxSpeed: 13.5, accel: 0.35, turnSpeed: 0.055, color: '#e67e22' },
+    { type: 'Sedan',     x: 3500, y: 1980, width: 34, height: 58, angle: 0, speed: 0, maxSpeed: 10.5, accel: 0.26, turnSpeed: 0.05, color: '#2980b9' }
 ];
 
-// Casas para comprar
+// Casas para comprar (5 imóveis espalhados)
 const houses = [
-    { x: 900, y: 900, width: 140, height: 140, price: 1000, owned: false, name: "Casa Simples" },
-    { x: 1700, y: 850, width: 180, height: 160, price: 2500, owned: false, name: "Mansão da Colina" },
-    { x: 1650, y: 1750, width: 150, height: 150, price: 1500, owned: false, name: "Casa do Lago" }
+    { x: 1620, y: 1620, width: 180, height: 160, price: 1200, owned: false, name: "Casa do Bairro" },
+    { x: 3120, y: 1120, width: 200, height: 180, price: 2200, owned: false, name: "Residência Norte" },
+    { x: 3280, y: 3680, width: 210, height: 190, price: 3000, owned: false, name: "Casa Vista Lago" },
+    { x: 1120, y: 3620, width: 190, height: 170, price: 1800, owned: false, name: "Chalé Oeste" },
+    { x: 4120, y: 1120, width: 250, height: 220, price: 4500, owned: false, name: "Mansão Imperial" }
 ];
+document.getElementById('total-houses').innerText = houses.length;
 
-// Locais de Trabalho (Agência de Entregas)
+// Locais de Trabalho
 const workZones = [
-    { x: 1250, y: 1500, radius: 40, name: "Central de Entregas" }
+    { x: 2500, y: 2820, radius: 42, name: "Central de Entregas Centro" },
+    { x: 1500, y: 3000, radius: 42, name: "Logística Oeste" }
 ];
 
-// Prédios decorativos (obstáculos/cenário)
-const buildings = [
-    { x: 600, y: 1200, width: 200, height: 300, color: '#34495e' },
-    { x: 1450, y: 1100, width: 150, height: 250, color: '#2c3e50' },
-    { x: 1050, y: 1700, width: 300, height: 180, color: '#34495e' }
+// Geração Procedural Organizada de Prédios e Árvores nos Quarteirões
+const buildings = [];
+const trees = [];
+const parks = [
+    { gx: 4, gy: 4 }, // Parque Central próximo ao início
+    { gx: 2, gy: 6 }, // Parque Sudoeste
+    { gx: 7, gy: 3 }  // Parque Nordeste
 ];
+
+function initCity() {
+    const palette = ['#2c3e50', '#34495e', '#3d4f61', '#283747', '#424949'];
+    
+    for (let gx = 0; gx < WORLD_SIZE / BLOCK_SIZE; gx++) {
+        for (let gy = 0; gy < WORLD_SIZE / BLOCK_SIZE; gy++) {
+            const blockX = gx * BLOCK_SIZE + ROAD_WIDTH / 2 + 25;
+            const blockY = gy * BLOCK_SIZE + ROAD_WIDTH / 2 + 25;
+            const innerSize = BLOCK_SIZE - ROAD_WIDTH - 50;
+
+            // Ignora área do Lago
+            if (blockX + innerSize > lake.x - 50 && blockY + innerSize > lake.y - 50) {
+                continue;
+            }
+
+            // Verifica se o quarteirão já tem uma casa comprável
+            const hasHouse = houses.some(h =>
+                h.x < blockX + innerSize && h.x + h.width > blockX &&
+                h.y < blockY + innerSize && h.y + h.height > blockY
+            );
+
+            // Verifica se é um parque
+            const isPark = parks.some(p => p.gx === gx && p.gy === gy);
+
+            if (isPark) {
+                // Adiciona árvores no parque
+                for (let t = 0; t < 12; t++) {
+                    trees.push({
+                        x: blockX + 30 + ((t * 97) % (innerSize - 60)),
+                        y: blockY + 30 + ((t * 131) % (innerSize - 60)),
+                        radius: 22 + (t % 3) * 6
+                    });
+                }
+            } else if (!hasHouse) {
+                // Cria 2 prédios por quarteirão
+                const b1W = innerSize * 0.45;
+                const b1H = innerSize * 0.85;
+                buildings.push({
+                    x: blockX,
+                    y: blockY + 15,
+                    width: b1W,
+                    height: b1H,
+                    color: palette[(gx + gy) % palette.length],
+                    height3D: 22 + ((gx * 7 + gy) % 25)
+                });
+
+                const b2W = innerSize * 0.45;
+                const b2H = innerSize * 0.65;
+                buildings.push({
+                    x: blockX + innerSize * 0.55,
+                    y: blockY + 45,
+                    width: b2W,
+                    height: b2H,
+                    color: palette[(gx * 2 + gy + 1) % palette.length],
+                    height3D: 18 + ((gx + gy * 5) % 20)
+                });
+
+                // Árvore decorativa na calçada
+                trees.push({
+                    x: blockX + innerSize * 0.75,
+                    y: blockY + innerSize * 0.85,
+                    radius: 20
+                });
+            } else {
+                // Árvores no quintal das casas
+                trees.push({
+                    x: blockX + innerSize - 35,
+                    y: blockY + 35,
+                    radius: 24
+                });
+            }
+        }
+    }
+}
+initCity();
+
+// Verificação de Colisão (Círculo vs Retângulo)
+function checkCircleRectCollision(cx, cy, radius, rx, ry, rw, rh) {
+    let testX = cx;
+    let testY = cy;
+    if (cx < rx) testX = rx;
+    else if (cx > rx + rw) testX = rx + rw;
+    if (cy < ry) testY = ry;
+    else if (cy > ry + rh) testY = ry + rh;
+
+    let distX = cx - testX;
+    let distY = cy - testY;
+    return (distX * distX + distY * distY) <= (radius * radius);
+}
+
+function isColliding(x, y, radius) {
+    // Limites do mapa
+    if (x - radius < 20 || x + radius > WORLD_SIZE - 20 || y - radius < 20 || y + radius > WORLD_SIZE - 20) {
+        return true;
+    }
+    // Lago
+    if (checkCircleRectCollision(x, y, radius, lake.x, lake.y, lake.width, lake.height)) {
+        return true;
+    }
+    // Prédios
+    for (let b of buildings) {
+        if (checkCircleRectCollision(x, y, radius, b.x, b.y, b.width, b.height)) {
+            return true;
+        }
+    }
+    // Casas
+    for (let h of houses) {
+        if (checkCircleRectCollision(x, y, radius, h.x, h.y, h.width, h.height)) {
+            return true;
+        }
+    }
+    return false;
+}
 
 // Lógica de Interação (Tecla E)
 function handleInteraction() {
     // 1. Sair do veículo
     if (player.inVehicle) {
-        player.x = player.inVehicle.x - 40;
-        player.y = player.inVehicle.y;
-        player.inVehicle.speed = 0;
-        player.inVehicle = null;
+        const v = player.inVehicle;
+        // Tenta sair pela esquerda ou direita do veículo sem ficar preso em parede
+        const exitOffsets = [
+            { x: Math.cos(v.angle) * -42, y: Math.sin(v.angle) * -42 },
+            { x: Math.cos(v.angle) * 42,  y: Math.sin(v.angle) * 42 },
+            { x: 0, y: -45 }
+        ];
+        for (let off of exitOffsets) {
+            if (!isColliding(v.x + off.x, v.y + off.y, player.radius)) {
+                player.x = v.x + off.x;
+                player.y = v.y + off.y;
+                player.inVehicle = null;
+                return;
+            }
+        }
+        showToast("Sem espaço para abrir a porta aqui!", true);
         return;
     }
 
     // 2. Entrar em veículo próximo
     for (let v of vehicles) {
         let dist = Math.hypot(player.x - v.x, player.y - v.y);
-        if (dist < 60) {
+        if (dist < 65) {
             player.inVehicle = v;
             return;
         }
@@ -167,16 +354,15 @@ function handleInteraction() {
 
     // 3. Comprar casa
     for (let h of houses) {
-        if (!h.owned && player.x > h.x - 30 && player.x < h.x + h.width + 30 &&
-            player.y > h.y - 30 && player.y < h.y + h.height + 30) {
-            clearKeys();
+        if (!h.owned && player.x > h.x - 45 && player.x < h.x + h.width + 45 &&
+            player.y > h.y - 45 && player.y < h.y + h.height + 45) {
             if (game.money >= h.price) {
                 game.money -= h.price;
                 h.owned = true;
                 game.housesOwned++;
-                alert(`Parabéns! Você comprou a ${h.name}!`);
+                showToast(`🎉 Parabéns! Você comprou: ${h.name}!`);
             } else {
-                alert(`Dinheiro insuficiente! Você precisa de R$ ${h.price}.`);
+                showToast(`❌ Dinheiro insuficiente! Precisa de R$ ${h.price}.`, true);
             }
             return;
         }
@@ -186,7 +372,7 @@ function handleInteraction() {
     if (!game.working) {
         for (let w of workZones) {
             let dist = Math.hypot(player.x - w.x, player.y - w.y);
-            if (dist < w.radius + 20) {
+            if (dist < w.radius + 25) {
                 startWork();
                 return;
             }
@@ -196,44 +382,88 @@ function handleInteraction() {
 
 function startWork() {
     game.working = true;
-    // Gera um ponto aleatório no mapa para entrega
+    // Gera um ponto válido na rua para entrega
+    let tx, ty;
+    do {
+        const gridX = Math.floor(Math.random() * (WORLD_SIZE / BLOCK_SIZE - 1)) + 1;
+        const gridY = Math.floor(Math.random() * (WORLD_SIZE / BLOCK_SIZE - 1)) + 1;
+        tx = gridX * BLOCK_SIZE;
+        ty = gridY * BLOCK_SIZE;
+    } while (isColliding(tx, ty, 40) || Math.hypot(tx - player.x, ty - player.y) < 800);
+
     game.deliveryTarget = {
-        x: Math.floor(Math.random() * (WORLD_SIZE - 400)) + 200,
-        y: Math.floor(Math.random() * (WORLD_SIZE - 400)) + 200,
-        radius: 35
+        x: tx,
+        y: ty,
+        radius: 40
     };
+    showToast("📦 Nova entrega iniciada! Siga a seta amarela.");
 }
 
 // Atualização da Física e Lógica
 function update() {
+    game.time += 0.05;
     let activePrompt = "";
 
+    // Desaceleração natural de veículos vazios
+    for (let v of vehicles) {
+        if (v !== player.inVehicle && Math.abs(v.speed) > 0.01) {
+            v.speed *= 0.92;
+            let nx = v.x + Math.sin(v.angle) * v.speed;
+            let ny = v.y - Math.cos(v.angle) * v.speed;
+            if (!isColliding(nx, ny, v.width / 2)) {
+                v.x = nx;
+                v.y = ny;
+            } else {
+                v.speed = 0;
+            }
+        }
+    }
+
     if (player.inVehicle) {
-        // Dirigindo Carro ou Moto
+        // Dirigindo
         let v = player.inVehicle;
+        v.braking = false;
+
         if (keys['w'] || keys['arrowup']) v.speed += v.accel;
-        if (keys['s'] || keys['arrowdown']) v.speed -= v.accel;
+        if (keys['s'] || keys['arrowdown']) {
+            v.speed -= v.accel * 0.85;
+            v.braking = true;
+        }
+        if (keys[' ']) {
+            v.speed *= 0.88; // Freio de mão
+            v.braking = true;
+        }
 
         // Atrito
-        v.speed *= 0.96;
+        v.speed *= 0.965;
 
-        // Limite de velocidade
+        // Limites de velocidade
         if (v.speed > v.maxSpeed) v.speed = v.maxSpeed;
-        if (v.speed < -v.maxSpeed / 2) v.speed = -v.maxSpeed / 2;
+        if (v.speed < -v.maxSpeed / 2.2) v.speed = -v.maxSpeed / 2.2;
 
-        // Virar (só vira se estiver em movimento)
-        if (Math.abs(v.speed) > 0.2) {
+        // Direção
+        if (Math.abs(v.speed) > 0.25) {
             let dir = v.speed > 0 ? 1 : -1;
             if (keys['a'] || keys['arrowleft']) v.angle -= v.turnSpeed * dir;
             if (keys['d'] || keys['arrowright']) v.angle += v.turnSpeed * dir;
         }
 
-        v.x += Math.sin(v.angle) * v.speed;
-        v.y -= Math.cos(v.angle) * v.speed;
+        // Movimento com colisão deslizante (eixo X e Y separados)
+        let vx = Math.sin(v.angle) * v.speed;
+        let vy = -Math.cos(v.angle) * v.speed;
+        const hitRadius = v.width * 0.55;
 
-        // Mantém dentro do mundo
-        v.x = Math.max(50, Math.min(WORLD_SIZE - 50, v.x));
-        v.y = Math.max(50, Math.min(WORLD_SIZE - 50, v.y));
+        if (!isColliding(v.x + vx, v.y, hitRadius)) {
+            v.x += vx;
+        } else {
+            v.speed *= -0.3; // Pequeno rebote na batida
+        }
+
+        if (!isColliding(v.x, v.y + vy, hitRadius)) {
+            v.y += vy;
+        } else {
+            v.speed *= -0.3;
+        }
 
         player.x = v.x;
         player.y = v.y;
@@ -249,44 +479,46 @@ function update() {
 
         if (dx !== 0 || dy !== 0) {
             let len = Math.hypot(dx, dy);
-            player.x += (dx / len) * player.speed;
-            player.y += (dy / len) * player.speed;
-        }
+            let moveX = (dx / len) * player.speed;
+            let moveY = (dy / len) * player.speed;
 
-        player.x = Math.max(20, Math.min(WORLD_SIZE - 20, player.x));
-        player.y = Math.max(20, Math.min(WORLD_SIZE - 20, player.y));
+            if (!isColliding(player.x + moveX, player.y, player.radius)) player.x += moveX;
+            if (!isColliding(player.x, player.y + moveY, player.radius)) player.y += moveY;
+
+            player.angle = Math.atan2(dy, dx);
+            player.walkCycle += 0.25;
+        }
 
         // Verificar proximidade para mostrar aviso na tela
         for (let v of vehicles) {
-            if (Math.hypot(player.x - v.x, player.y - v.y) < 60) {
-                activePrompt = `Pressione [E] para pegar ${v.type}`;
+            if (Math.hypot(player.x - v.x, player.y - v.y) < 65) {
+                activePrompt = `Pressione [E] para dirigir ${v.type}`;
             }
         }
         for (let h of houses) {
-            if (!h.owned && player.x > h.x - 30 && player.x < h.x + h.width + 30 &&
-                player.y > h.y - 30 && player.y < h.y + h.height + 30) {
+            if (!h.owned && player.x > h.x - 45 && player.x < h.x + h.width + 45 &&
+                player.y > h.y - 45 && player.y < h.y + h.height + 45) {
                 activePrompt = `Pressione [E] para comprar ${h.name} (R$ ${h.price})`;
             }
         }
         if (!game.working) {
             for (let w of workZones) {
-                if (Math.hypot(player.x - w.x, player.y - w.y) < w.radius + 20) {
+                if (Math.hypot(player.x - w.x, player.y - w.y) < w.radius + 25) {
                     activePrompt = `Pressione [E] para trabalhar como Entregador`;
                 }
             }
         }
     }
 
-    // Verificar conclusão de entrega (Trabalho)
+    // Verificar conclusão de entrega
     if (game.working && game.deliveryTarget) {
         let dist = Math.hypot(player.x - game.deliveryTarget.x, player.y - game.deliveryTarget.y);
-        if (dist < game.deliveryTarget.radius + 15) {
-            let reward = Math.floor(Math.random() * 200) + 250;
+        if (dist < game.deliveryTarget.radius + 20) {
+            let reward = Math.floor(Math.random() * 250) + 350;
             game.money += reward;
             game.working = false;
             game.deliveryTarget = null;
-            clearKeys();
-            alert(`Entrega concluída! Você ganhou R$ ${reward}!`);
+            showToast(`💰 Entrega concluída! Você ganhou R$ ${reward}!`);
         }
     }
 
@@ -296,8 +528,9 @@ function update() {
     document.getElementById('state').innerText = player.inVehicle ? `Dirigindo (${player.inVehicle.type})` : 'A pé';
     
     const missionEl = document.getElementById('mission-text');
-    if (game.working) {
-        missionEl.innerText = "📦 Missão: Vá até o círculo amarelo no mapa!";
+    if (game.working && game.deliveryTarget) {
+        let distMeters = Math.round(Math.hypot(player.x - game.deliveryTarget.x, player.y - game.deliveryTarget.y) / 10);
+        missionEl.innerText = `📦 Entrega: ${distMeters}m de distância`;
     } else {
         missionEl.innerText = "";
     }
@@ -313,113 +546,373 @@ function update() {
 
 // Renderização Gráfica
 function draw() {
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#0d1117';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    // Câmera centralizada no jogador
     ctx.save();
     let camX = canvas.width / 2 - player.x;
     let camY = canvas.height / 2 - player.y;
     ctx.translate(camX, camY);
 
-    // Fundo (Asfalto / Cidade)
-    ctx.fillStyle = '#222';
+    // 1. Base de Grama / Quarteirões
+    ctx.fillStyle = '#1e3f20';
     ctx.fillRect(0, 0, WORLD_SIZE, WORLD_SIZE);
 
-    // Grade de ruas
-    ctx.strokeStyle = '#333';
-    ctx.lineWidth = 4;
-    for (let x = 0; x <= WORLD_SIZE; x += 250) {
+    // 2. Calçadas e Ruas
+    for (let x = 0; x <= WORLD_SIZE; x += BLOCK_SIZE) {
+        // Calçada
+        ctx.fillStyle = '#57606f';
+        ctx.fillRect(x - ROAD_WIDTH / 2 - 12, 0, ROAD_WIDTH + 24, WORLD_SIZE);
+        // Asfalto
+        ctx.fillStyle = '#2f3542';
+        ctx.fillRect(x - ROAD_WIDTH / 2, 0, ROAD_WIDTH, WORLD_SIZE);
+    }
+    for (let y = 0; y <= WORLD_SIZE; y += BLOCK_SIZE) {
+        // Calçada
+        ctx.fillStyle = '#57606f';
+        ctx.fillRect(0, y - ROAD_WIDTH / 2 - 12, WORLD_SIZE, ROAD_WIDTH + 24);
+        // Asfalto
+        ctx.fillStyle = '#2f3542';
+        ctx.fillRect(0, y - ROAD_WIDTH / 2, WORLD_SIZE, ROAD_WIDTH);
+    }
+
+    // 3. Faixas Amarelas nas Ruas e Cruzamentos
+    ctx.strokeStyle = '#f1c40f';
+    ctx.lineWidth = 3;
+    ctx.setLineDash([25, 25]);
+    for (let x = 0; x <= WORLD_SIZE; x += BLOCK_SIZE) {
         ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, WORLD_SIZE); ctx.stroke();
     }
-    for (let y = 0; y <= WORLD_SIZE; y += 250) {
+    for (let y = 0; y <= WORLD_SIZE; y += BLOCK_SIZE) {
         ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(WORLD_SIZE, y); ctx.stroke();
     }
+    ctx.setLineDash([]);
 
-    // Prédios
-    for (let b of buildings) {
-        ctx.fillStyle = b.color;
-        ctx.fillRect(b.x, b.y, b.width, b.height);
-        ctx.strokeStyle = '#1a252f';
-        ctx.lineWidth = 5;
-        ctx.strokeRect(b.x, b.y, b.width, b.height);
-    }
-
-    // Casas
-    for (let h of houses) {
-        ctx.fillStyle = h.owned ? '#27ae60' : '#c0392b';
-        ctx.fillRect(h.x, h.y, h.width, h.height);
-        ctx.fillStyle = 'white';
-        ctx.font = 'bold 14px Arial';
-        ctx.textAlign = 'center';
-        ctx.fillText(h.name, h.x + h.width / 2, h.y + h.height / 2 - 5);
-        ctx.fillText(h.owned ? "SUA CASA" : `R$ ${h.price}`, h.x + h.width / 2, h.y + h.height / 2 + 15);
-    }
-
-    // Zona de Trabalho
-    for (let w of workZones) {
+    // 4. Lago e Deck de Madeira
+    ctx.fillStyle = '#d4ac0d'; // Areia/Borda
+    ctx.fillRect(lake.x - 15, lake.y - 15, lake.width + 30, lake.height + 30);
+    ctx.fillStyle = '#1b4f72';
+    ctx.fillRect(lake.x, lake.y, lake.width, lake.height);
+    // Ondas suaves na água
+    ctx.strokeStyle = 'rgba(133, 193, 233, 0.25)';
+    ctx.lineWidth = 3;
+    for (let wy = lake.y + 60; wy < lake.y + lake.height - 40; wy += 90) {
         ctx.beginPath();
-        ctx.arc(w.x, w.y, w.radius, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(52, 152, 219, 0.4)';
+        ctx.moveTo(lake.x + 40 + Math.sin(game.time + wy) * 15, wy);
+        ctx.lineTo(lake.x + lake.width - 40 + Math.sin(game.time + wy) * 15, wy);
+        ctx.stroke();
+    }
+    // Deck de madeira perto da Casa Vista Lago
+    ctx.fillStyle = '#7e5109';
+    ctx.fillRect(lake.x - 30, lake.y + 100, 90, 45);
+
+    // 5. Zonas de Trabalho
+    for (let w of workZones) {
+        let pulse = Math.sin(game.time * 2) * 5;
+        ctx.beginPath();
+        ctx.arc(w.x, w.y, w.radius + pulse, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(52, 152, 219, 0.25)';
         ctx.fill();
         ctx.strokeStyle = '#3498db';
         ctx.lineWidth = 3;
         ctx.stroke();
-        ctx.fillStyle = 'white';
-        ctx.font = 'bold 12px Arial';
+
+        ctx.fillStyle = '#fff';
+        ctx.font = 'bold 13px Arial';
         ctx.textAlign = 'center';
-        ctx.fillText("TRABALHO", w.x, w.y + 4);
+        ctx.fillText("📦 TRABALHO", w.x, w.y + 4);
     }
 
-    // Alvo da Entrega (se estiver trabalhando)
-    if (game.working && game.deliveryTarget) {
-        let t = game.deliveryTarget;
+    // 6. Casas Compráveis
+    for (let h of houses) {
+        // Jardim
+        ctx.fillStyle = '#27ae60';
+        ctx.fillRect(h.x - 15, h.y - 15, h.width + 30, h.height + 30);
+        // Sombra da casa
+        ctx.fillStyle = 'rgba(0,0,0,0.4)';
+        ctx.fillRect(h.x + 10, h.y + 10, h.width, h.height);
+        // Telhado da casa
+        ctx.fillStyle = h.owned ? '#2ecc71' : '#c0392b';
+        ctx.fillRect(h.x, h.y, h.width, h.height);
+        ctx.strokeStyle = h.owned ? '#1e8449' : '#922b21';
+        ctx.lineWidth = 6;
+        ctx.strokeRect(h.x, h.y, h.width, h.height);
+
+        // Detalhe de cumeeira do telhado
+        ctx.beginPath();
+        ctx.moveTo(h.x + 20, h.y + h.height / 2);
+        ctx.lineTo(h.x + h.width - 20, h.y + h.height / 2);
+        ctx.strokeStyle = 'rgba(255,255,255,0.25)';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+
+        // Textos
+        ctx.fillStyle = 'white';
+        ctx.font = 'bold 15px Arial';
+        ctx.textAlign = 'center';
+        ctx.fillText(h.name, h.x + h.width / 2, h.y + h.height / 2 - 10);
+        ctx.font = 'bold 13px Arial';
+        ctx.fillStyle = h.owned ? '#fff' : '#f1c40f';
+        ctx.fillText(h.owned ? "✔ SUA PROPRIEDADE" : `R$ ${h.price}`, h.x + h.width / 2, h.y + h.height / 2 + 16);
+    }
+
+    // 7. Veículos
+    for (let v of vehicles) {
+        ctx.save();
+        ctx.translate(v.x, v.y);
+        ctx.rotate(v.angle);
+
+        // Facho de luz dos faróis (se houver motorista)
+        if (v === player.inVehicle) {
+            let grad = ctx.createLinearGradient(0, -v.height / 2, 0, -v.height / 2 - 170);
+            grad.addColorStop(0, 'rgba(255, 255, 210, 0.45)');
+            grad.addColorStop(1, 'rgba(255, 255, 210, 0)');
+            ctx.fillStyle = grad;
+            ctx.beginPath();
+            ctx.moveTo(-v.width / 2 + 3, -v.height / 2);
+            ctx.lineTo(-v.width - 25, -v.height / 2 - 170);
+            ctx.lineTo(v.width + 25, -v.height / 2 - 170);
+            ctx.lineTo(v.width / 2 - 3, -v.height / 2);
+            ctx.fill();
+        }
+
+        // Sombra do veículo
+        ctx.fillStyle = 'rgba(0,0,0,0.45)';
+        ctx.fillRect(-v.width / 2 + 5, -v.height / 2 + 5, v.width, v.height);
+
+        if (v.type === 'Moto') {
+            // Rodas
+            ctx.fillStyle = '#111';
+            ctx.fillRect(-3, -v.height / 2 - 2, 6, 10);
+            ctx.fillRect(-3, v.height / 2 - 8, 6, 10);
+            // Tanque/Corpo
+            ctx.fillStyle = v.color;
+            ctx.fillRect(-v.width / 2, -v.height / 2 + 4, v.width, v.height - 8);
+            // Guidão
+            ctx.fillStyle = '#bdc3c7';
+            ctx.fillRect(-v.width / 2 - 3, -v.height / 2 + 9, v.width + 6, 3);
+        } else {
+            // Lataria
+            ctx.fillStyle = v.color;
+            ctx.fillRect(-v.width / 2, -v.height / 2, v.width, v.height);
+            // Para-brisa e vidro traseiro
+            ctx.fillStyle = '#1c2833';
+            ctx.fillRect(-v.width / 2 + 4, -v.height / 2 + 11, v.width - 8, 11);
+            ctx.fillRect(-v.width / 2 + 5, v.height / 2 - 14, v.width - 10, 8);
+            // Teto
+            ctx.fillStyle = 'rgba(255,255,255,0.12)';
+            ctx.fillRect(-v.width / 2 + 4, -v.height / 2 + 23, v.width - 8, v.height - 38);
+        }
+
+        // Faróis dianteiros
+        ctx.fillStyle = '#fff9c4';
+        ctx.fillRect(-v.width / 2 + 3, -v.height / 2, 5, 3);
+        ctx.fillRect(v.width / 2 - 8, -v.height / 2, 5, 3);
+
+        // Lanternas traseiras / Luz de freio
+        ctx.fillStyle = v.braking ? '#ff1744' : '#900';
+        ctx.fillRect(-v.width / 2 + 3, v.height / 2 - 3, 6, 3);
+        ctx.fillRect(v.width / 2 - 9, v.height / 2 - 3, 6, 3);
+
+        ctx.restore();
+    }
+
+    // 8. Jogador (a pé)
+    if (!player.inVehicle) {
+        ctx.save();
+        ctx.translate(player.x, player.y);
+        ctx.rotate(player.angle);
+
+        // Sombra
+        ctx.beginPath();
+        ctx.arc(3, 4, player.radius, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(0,0,0,0.4)';
+        ctx.fill();
+
+        // Mãos balançando ao andar
+        let handOffset = (keys['w'] || keys['s'] || keys['a'] || keys['d'] || keys['arrowup'] || keys['arrowdown'] || keys['arrowleft'] || keys['arrowright'])
+            ? Math.sin(player.walkCycle) * 5 : 0;
+
+        ctx.fillStyle = '#f5cba7';
+        ctx.beginPath();
+        ctx.arc(4 + handOffset, -player.radius + 1, 4.5, 0, Math.PI * 2);
+        ctx.arc(4 - handOffset, player.radius - 1, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Corpo/Camisa
+        ctx.beginPath();
+        ctx.arc(0, 0, player.radius, 0, Math.PI * 2);
+        ctx.fillStyle = player.color;
+        ctx.fill();
+        ctx.strokeStyle = '#1b4f72';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // Cabeça/Cabelo
+        ctx.beginPath();
+        ctx.arc(0, 0, player.radius * 0.58, 0, Math.PI * 2);
+        ctx.fillStyle = '#2c3e50';
+        ctx.fill();
+
+        ctx.restore();
+    }
+
+    // 9. Prédios com Efeito 3D (Telhado elevado)
+    for (let b of buildings) {
+        // Sombra no chão
+        ctx.fillStyle = 'rgba(0,0,0,0.45)';
+        ctx.fillRect(b.x + 14, b.y + 14, b.width, b.height);
+
+        // Base do prédio
+        ctx.fillStyle = b.color;
+        ctx.fillRect(b.x, b.y, b.width, b.height);
+        ctx.strokeStyle = '#17202a';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(b.x, b.y, b.width, b.height);
+
+        // Telhado deslocado para dar profundidade 3D
+        const rx = b.x - b.height3D * 0.35;
+        const ry = b.y - b.height3D * 0.5;
+        ctx.fillStyle = '#1c2833';
+        ctx.fillRect(rx, ry, b.width, b.height);
+        ctx.strokeStyle = '#566573';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(rx, ry, b.width, b.height);
+
+        // Detalhes no telhado (heliponto ou ar-condicionado)
+        ctx.fillStyle = '#2e4053';
+        ctx.fillRect(rx + 15, ry + 15, 25, 25);
+    }
+
+    // 10. Árvores (Copa em camadas)
+    for (let t of trees) {
+        // Sombra
+        ctx.beginPath();
+        ctx.arc(t.x + 8, t.y + 8, t.radius, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(0,0,0,0.35)';
+        ctx.fill();
+        // Copa externa
         ctx.beginPath();
         ctx.arc(t.x, t.y, t.radius, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(241, 196, 15, 0.5)';
+        ctx.fillStyle = '#196f3d';
+        ctx.fill();
+        // Copa interna iluminada
+        ctx.beginPath();
+        ctx.arc(t.x - 4, t.y - 4, t.radius * 0.65, 0, Math.PI * 2);
+        ctx.fillStyle = '#27ae60';
+        ctx.fill();
+    }
+
+    // 11. Alvo da Entrega e Seta Guia
+    if (game.working && game.deliveryTarget) {
+        let t = game.deliveryTarget;
+        let pulse = Math.sin(game.time * 3) * 6;
+        ctx.beginPath();
+        ctx.arc(t.x, t.y, t.radius + pulse, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(241, 196, 15, 0.35)';
         ctx.fill();
         ctx.strokeStyle = '#f1c40f';
         ctx.lineWidth = 4;
         ctx.stroke();
 
-        // Seta guia saindo do jogador em direção à entrega
+        // Seta guia flutuante
         let angleToTarget = Math.atan2(t.y - player.y, t.x - player.x);
         ctx.save();
         ctx.translate(player.x, player.y);
         ctx.rotate(angleToTarget);
         ctx.fillStyle = '#f1c40f';
+        ctx.strokeStyle = '#111';
+        ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.moveTo(45, 0);
-        ctx.lineTo(30, -8);
-        ctx.lineTo(30, 8);
+        ctx.moveTo(62, 0);
+        ctx.lineTo(44, -10);
+        ctx.lineTo(48, 0);
+        ctx.lineTo(44, 10);
+        ctx.closePath();
         ctx.fill();
+        ctx.stroke();
         ctx.restore();
+    }
+
+    ctx.restore();
+
+    // 12. Desenhar Minimapa no canto inferior direito
+    drawMinimap();
+}
+
+function drawMinimap() {
+    const mapSize = 180;
+    const padding = 18;
+    const mx = canvas.width - mapSize - padding;
+    const my = canvas.height - mapSize - padding;
+    const scale = mapSize / WORLD_SIZE;
+
+    ctx.save();
+    // Fundo do radar
+    ctx.fillStyle = 'rgba(15, 20, 28, 0.9)';
+    ctx.fillRect(mx - 4, my - 4, mapSize + 8, mapSize + 8);
+    ctx.strokeStyle = '#34495e';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(mx - 4, my - 4, mapSize + 8, mapSize + 8);
+
+    // Área do mundo
+    ctx.fillStyle = '#1e3f20';
+    ctx.fillRect(mx, my, mapSize, mapSize);
+
+    // Lago
+    ctx.fillStyle = '#2980b9';
+    ctx.fillRect(mx + lake.x * scale, my + lake.y * scale, lake.width * scale, lake.height * scale);
+
+    // Ruas
+    ctx.strokeStyle = '#57606f';
+    ctx.lineWidth = 2;
+    for (let i = 0; i <= WORLD_SIZE; i += BLOCK_SIZE) {
+        ctx.beginPath(); ctx.moveTo(mx + i * scale, my); ctx.lineTo(mx + i * scale, my + mapSize); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(mx, my + i * scale); ctx.lineTo(mx + mapSize, my + i * scale); ctx.stroke();
+    }
+
+    // Prédios
+    ctx.fillStyle = '#2c3e50';
+    for (let b of buildings) {
+        ctx.fillRect(mx + b.x * scale, my + b.y * scale, b.width * scale, b.height * scale);
+    }
+
+    // Casas
+    for (let h of houses) {
+        ctx.fillStyle = h.owned ? '#2ecc71' : '#e74c3c';
+        ctx.fillRect(mx + h.x * scale, my + h.y * scale, Math.max(4, h.width * scale), Math.max(4, h.height * scale));
+    }
+
+    // Trabalho
+    ctx.fillStyle = '#3498db';
+    for (let w of workZones) {
+        ctx.beginPath();
+        ctx.arc(mx + w.x * scale, my + w.y * scale, 3.5, 0, Math.PI * 2);
+        ctx.fill();
     }
 
     // Veículos
+    ctx.fillStyle = '#ecf0f1';
     for (let v of vehicles) {
-        ctx.save();
-        ctx.translate(v.x, v.y);
-        ctx.rotate(v.angle);
-        ctx.fillStyle = v.color;
-        ctx.fillRect(-v.width / 2, -v.height / 2, v.width, v.height);
-
-        // Faróis para indicar a frente
-        ctx.fillStyle = '#fff';
-        ctx.fillRect(-v.width / 2 + 2, -v.height / 2, 4, 4);
-        ctx.fillRect(v.width / 2 - 6, -v.height / 2, 4, 4);
-        ctx.restore();
+        ctx.fillRect(mx + v.x * scale - 1.5, my + v.y * scale - 1.5, 3, 3);
     }
 
-    // Jogador (só desenha se não estiver dentro de um carro)
-    if (!player.inVehicle) {
+    // Alvo da entrega
+    if (game.working && game.deliveryTarget) {
+        ctx.fillStyle = '#f1c40f';
         ctx.beginPath();
-        ctx.arc(player.x, player.y, player.radius, 0, Math.PI * 2);
-        ctx.fillStyle = player.color;
+        ctx.arc(mx + game.deliveryTarget.x * scale, my + game.deliveryTarget.y * scale, 4.5, 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = 'white';
-        ctx.lineWidth = 2;
-        ctx.stroke();
     }
+
+    // Jogador (ponto branco com borda azul)
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.arc(mx + player.x * scale, my + player.y * scale, 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#3498db';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
 
     ctx.restore();
 }
@@ -431,7 +924,6 @@ function gameLoop() {
     requestAnimationFrame(gameLoop);
 }
 
-// Ajustar tela ao redimensionar
 window.addEventListener('resize', () => {
     canvas.width = window.innerWidth;
     canvas.height = window.innerHeight;
