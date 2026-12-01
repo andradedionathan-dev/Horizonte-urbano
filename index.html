@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <title>Mini GTA Web - Mundo Aberto</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #111;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            color: white;
+        }
+        canvas {
+            display: block;
+        }
+        #hud {
+            position: absolute;
+            top: 15px;
+            left: 15px;
+            background: rgba(0, 0, 0, 0.75);
+            padding: 15px;
+            border-radius: 8px;
+            border-left: 4px solid #2ecc71;
+            pointer-events: none;
+        }
+        #hud h2 {
+            margin: 0 0 10px 0;
+            font-size: 18px;
+            color: #2ecc71;
+        }
+        #hud p {
+            margin: 5px 0;
+            font-size: 14px;
+        }
+        #prompt {
+            position: absolute;
+            bottom: 30px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(0, 0, 0, 0.85);
+            padding: 12px 24px;
+            border-radius: 20px;
+            font-size: 16px;
+            font-weight: bold;
+            color: #f1c40f;
+            display: none;
+            border: 1px solid #f1c40f;
+        }
+        #controls {
+            position: absolute;
+            top: 15px;
+            right: 15px;
+            background: rgba(0, 0, 0, 0.75);
+            padding: 15px;
+            border-radius: 8px;
+            font-size: 13px;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="hud">
+        <h2>💰 R$ <span id="money">500</span></h2>
+        <p>🏠 Casas: <span id="houses">0</span></p>
+        <p>🚗 Estado: <span id="state">A pé</span></p>
+        <p id="mission-text" style="color: #3498db; font-weight: bold;"></p>
+    </div>
+
+    <div id="controls">
+        <strong>Controles:</strong><br>
+        [W, A, S, D] ou [Setas] - Mover / Dirigir<br>
+        [E] - Entrar/Sair do Veículo, Comprar Casa ou Trabalhar
+    </div>
+
+    <div id="prompt">Pressione [E] para interagir</div>
+
+    <canvas id="gameCanvas"></canvas>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+
+canvas.width = window.innerWidth;
+canvas.height = window.innerHeight;
+
+// Configurações do Mundo
+const WORLD_SIZE = 2500;
+
+// Estado do Jogo
+const game = {
+    money: 500,
+    housesOwned: 0,
+    working: false,
+    deliveryTarget: null
+};
+
+// Jogador
+const player = {
+    x: 1250,
+    y: 1250,
+    radius: 14,
+    speed: 4,
+    color: '#3498db',
+    inVehicle: null
+};
+
+// Teclado
+const keys = {};
+function clearKeys() {
+    for (let k in keys) keys[k] = false;
+}
+
+window.addEventListener('keydown', e => {
+    keys[e.key.toLowerCase()] = true;
+    if (e.key.toLowerCase() === 'e') handleInteraction();
+});
+window.addEventListener('keyup', e => keys[e.key.toLowerCase()] = false);
+window.addEventListener('blur', clearKeys); // Evita teclas presas se sair da janela
+
+// Veículos (Carros e Motos)
+const vehicles = [
+    { type: 'carro', x: 1320, y: 1250, width: 32, height: 55, angle: 0, speed: 0, maxSpeed: 9, accel: 0.25, turnSpeed: 0.05, color: '#e74c3c' },
+    { type: 'carro', x: 1100, y: 1400, width: 32, height: 55, angle: 1.5, speed: 0, maxSpeed: 10, accel: 0.3, turnSpeed: 0.055, color: '#f1c40f' },
+    { type: 'moto',  x: 1250, y: 1150, width: 14, height: 34, angle: 0, speed: 0, maxSpeed: 13, accel: 0.4, turnSpeed: 0.08, color: '#9b59b6' },
+    { type: 'moto',  x: 1600, y: 1250, width: 14, height: 34, angle: 3.14, speed: 0, maxSpeed: 13, accel: 0.4, turnSpeed: 0.08, color: '#1abc9c' }
+];
+
+// Casas para comprar
+const houses = [
+    { x: 900, y: 900, width: 140, height: 140, price: 1000, owned: false, name: "Casa Simples" },
+    { x: 1700, y: 850, width: 180, height: 160, price: 2500, owned: false, name: "Mansão da Colina" },
+    { x: 1650, y: 1750, width: 150, height: 150, price: 1500, owned: false, name: "Casa do Lago" }
+];
+
+// Locais de Trabalho (Agência de Entregas)
+const workZones = [
+    { x: 1250, y: 1500, radius: 40, name: "Central de Entregas" }
+];
+
+// Prédios decorativos (obstáculos/cenário)
+const buildings = [
+    { x: 600, y: 1200, width: 200, height: 300, color: '#34495e' },
+    { x: 1450, y: 1100, width: 150, height: 250, color: '#2c3e50' },
+    { x: 1050, y: 1700, width: 300, height: 180, color: '#34495e' }
+];
+
+// Lógica de Interação (Tecla E)
+function handleInteraction() {
+    // 1. Sair do veículo
+    if (player.inVehicle) {
+        player.x = player.inVehicle.x - 40;
+        player.y = player.inVehicle.y;
+        player.inVehicle.speed = 0;
+        player.inVehicle = null;
+        return;
+    }
+
+    // 2. Entrar em veículo próximo
+    for (let v of vehicles) {
+        let dist = Math.hypot(player.x - v.x, player.y - v.y);
+        if (dist < 60) {
+            player.inVehicle = v;
+            return;
+        }
+    }
+
+    // 3. Comprar casa
+    for (let h of houses) {
+        if (!h.owned && player.x > h.x - 30 && player.x < h.x + h.width + 30 &&
+            player.y > h.y - 30 && player.y < h.y + h.height + 30) {
+            clearKeys();
+            if (game.money >= h.price) {
+                game.money -= h.price;
+                h.owned = true;
+                game.housesOwned++;
+                alert(`Parabéns! Você comprou a ${h.name}!`);
+            } else {
+                alert(`Dinheiro insuficiente! Você precisa de R$ ${h.price}.`);
+            }
+            return;
+        }
+    }
+
+    // 4. Iniciar Trabalho
+    if (!game.working) {
+        for (let w of workZones) {
+            let dist = Math.hypot(player.x - w.x, player.y - w.y);
+            if (dist < w.radius + 20) {
+                startWork();
+                return;
+            }
+        }
+    }
+}
+
+function startWork() {
+    game.working = true;
+    // Gera um ponto aleatório no mapa para entrega
+    game.deliveryTarget = {
+        x: Math.floor(Math.random() * (WORLD_SIZE - 400)) + 200,
+        y: Math.floor(Math.random() * (WORLD_SIZE - 400)) + 200,
+        radius: 35
+    };
+}
+
+// Atualização da Física e Lógica
+function update() {
+    let activePrompt = "";
+
+    if (player.inVehicle) {
+        // Dirigindo Carro ou Moto
+        let v = player.inVehicle;
+        if (keys['w'] || keys['arrowup']) v.speed += v.accel;
+        if (keys['s'] || keys['arrowdown']) v.speed -= v.accel;
+
+        // Atrito
+        v.speed *= 0.96;
+
+        // Limite de velocidade
+        if (v.speed > v.maxSpeed) v.speed = v.maxSpeed;
+        if (v.speed < -v.maxSpeed / 2) v.speed = -v.maxSpeed / 2;
+
+        // Virar (só vira se estiver em movimento)
+        if (Math.abs(v.speed) > 0.2) {
+            let dir = v.speed > 0 ? 1 : -1;
+            if (keys['a'] || keys['arrowleft']) v.angle -= v.turnSpeed * dir;
+            if (keys['d'] || keys['arrowright']) v.angle += v.turnSpeed * dir;
+        }
+
+        v.x += Math.sin(v.angle) * v.speed;
+        v.y -= Math.cos(v.angle) * v.speed;
+
+        // Mantém dentro do mundo
+        v.x = Math.max(50, Math.min(WORLD_SIZE - 50, v.x));
+        v.y = Math.max(50, Math.min(WORLD_SIZE - 50, v.y));
+
+        player.x = v.x;
+        player.y = v.y;
+        activePrompt = "Pressione [E] para sair do veículo";
+
+    } else {
+        // Andando a pé
+        let dx = 0, dy = 0;
+        if (keys['w'] || keys['arrowup']) dy -= 1;
+        if (keys['s'] || keys['arrowdown']) dy += 1;
+        if (keys['a'] || keys['arrowleft']) dx -= 1;
+        if (keys['d'] || keys['arrowright']) dx += 1;
+
+        if (dx !== 0 || dy !== 0) {
+            let len = Math.hypot(dx, dy);
+            player.x += (dx / len) * player.speed;
+            player.y += (dy / len) * player.speed;
+        }
+
+        player.x = Math.max(20, Math.min(WORLD_SIZE - 20, player.x));
+        player.y = Math.max(20, Math.min(WORLD_SIZE - 20, player.y));
+
+        // Verificar proximidade para mostrar aviso na tela
+        for (let v of vehicles) {
+            if (Math.hypot(player.x - v.x, player.y - v.y) < 60) {
+                activePrompt = `Pressione [E] para pegar ${v.type}`;
+            }
+        }
+        for (let h of houses) {
+            if (!h.owned && player.x > h.x - 30 && player.x < h.x + h.width + 30 &&
+                player.y > h.y - 30 && player.y < h.y + h.height + 30) {
+                activePrompt = `Pressione [E] para comprar ${h.name} (R$ ${h.price})`;
+            }
+        }
+        if (!game.working) {
+            for (let w of workZones) {
+                if (Math.hypot(player.x - w.x, player.y - w.y) < w.radius + 20) {
+                    activePrompt = `Pressione [E] para trabalhar como Entregador`;
+                }
+            }
+        }
+    }
+
+    // Verificar conclusão de entrega (Trabalho)
+    if (game.working && game.deliveryTarget) {
+        let dist = Math.hypot(player.x - game.deliveryTarget.x, player.y - game.deliveryTarget.y);
+        if (dist < game.deliveryTarget.radius + 15) {
+            let reward = Math.floor(Math.random() * 200) + 250;
+            game.money += reward;
+            game.working = false;
+            game.deliveryTarget = null;
+            clearKeys();
+            alert(`Entrega concluída! Você ganhou R$ ${reward}!`);
+        }
+    }
+
+    // Atualizar HUD
+    document.getElementById('money').innerText = game.money;
+    document.getElementById('houses').innerText = game.housesOwned;
+    document.getElementById('state').innerText = player.inVehicle ? `Dirigindo (${player.inVehicle.type})` : 'A pé';
+    
+    const missionEl = document.getElementById('mission-text');
+    if (game.working) {
+        missionEl.innerText = "📦 Missão: Vá até o círculo amarelo no mapa!";
+    } else {
+        missionEl.innerText = "";
+    }
+
+    const promptEl = document.getElementById('prompt');
+    if (activePrompt) {
+        promptEl.style.display = 'block';
+        promptEl.innerText = activePrompt;
+    } else {
+        promptEl.style.display = 'none';
+    }
+}
+
+// Renderização Gráfica
+function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // Câmera centralizada no jogador
+    ctx.save();
+    let camX = canvas.width / 2 - player.x;
+    let camY = canvas.height / 2 - player.y;
+    ctx.translate(camX, camY);
+
+    // Fundo (Asfalto / Cidade)
+    ctx.fillStyle = '#222';
+    ctx.fillRect(0, 0, WORLD_SIZE, WORLD_SIZE);
+
+    // Grade de ruas
+    ctx.strokeStyle = '#333';
+    ctx.lineWidth = 4;
+    for (let x = 0; x <= WORLD_SIZE; x += 250) {
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, WORLD_SIZE); ctx.stroke();
+    }
+    for (let y = 0; y <= WORLD_SIZE; y += 250) {
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(WORLD_SIZE, y); ctx.stroke();
+    }
+
+    // Prédios
+    for (let b of buildings) {
+        ctx.fillStyle = b.color;
+        ctx.fillRect(b.x, b.y, b.width, b.height);
+        ctx.strokeStyle = '#1a252f';
+        ctx.lineWidth = 5;
+        ctx.strokeRect(b.x, b.y, b.width, b.height);
+    }
+
+    // Casas
+    for (let h of houses) {
+        ctx.fillStyle = h.owned ? '#27ae60' : '#c0392b';
+        ctx.fillRect(h.x, h.y, h.width, h.height);
+        ctx.fillStyle = 'white';
+        ctx.font = 'bold 14px Arial';
+        ctx.textAlign = 'center';
+        ctx.fillText(h.name, h.x + h.width / 2, h.y + h.height / 2 - 5);
+        ctx.fillText(h.owned ? "SUA CASA" : `R$ ${h.price}`, h.x + h.width / 2, h.y + h.height / 2 + 15);
+    }
+
+    // Zona de Trabalho
+    for (let w of workZones) {
+        ctx.beginPath();
+        ctx.arc(w.x, w.y, w.radius, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(52, 152, 219, 0.4)';
+        ctx.fill();
+        ctx.strokeStyle = '#3498db';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        ctx.fillStyle = 'white';
+        ctx.font = 'bold 12px Arial';
+        ctx.textAlign = 'center';
+        ctx.fillText("TRABALHO", w.x, w.y + 4);
+    }
+
+    // Alvo da Entrega (se estiver trabalhando)
+    if (game.working && game.deliveryTarget) {
+        let t = game.deliveryTarget;
+        ctx.beginPath();
+        ctx.arc(t.x, t.y, t.radius, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(241, 196, 15, 0.5)';
+        ctx.fill();
+        ctx.strokeStyle = '#f1c40f';
+        ctx.lineWidth = 4;
+        ctx.stroke();
+
+        // Seta guia saindo do jogador em direção à entrega
+        let angleToTarget = Math.atan2(t.y - player.y, t.x - player.x);
+        ctx.save();
+        ctx.translate(player.x, player.y);
+        ctx.rotate(angleToTarget);
+        ctx.fillStyle = '#f1c40f';
+        ctx.beginPath();
+        ctx.moveTo(45, 0);
+        ctx.lineTo(30, -8);
+        ctx.lineTo(30, 8);
+        ctx.fill();
+        ctx.restore();
+    }
+
+    // Veículos
+    for (let v of vehicles) {
+        ctx.save();
+        ctx.translate(v.x, v.y);
+        ctx.rotate(v.angle);
+        ctx.fillStyle = v.color;
+        ctx.fillRect(-v.width / 2, -v.height / 2, v.width, v.height);
+
+        // Faróis para indicar a frente
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(-v.width / 2 + 2, -v.height / 2, 4, 4);
+        ctx.fillRect(v.width / 2 - 6, -v.height / 2, 4, 4);
+        ctx.restore();
+    }
+
+    // Jogador (só desenha se não estiver dentro de um carro)
+    if (!player.inVehicle) {
+        ctx.beginPath();
+        ctx.arc(player.x, player.y, player.radius, 0, Math.PI * 2);
+        ctx.fillStyle = player.color;
+        ctx.fill();
+        ctx.strokeStyle = 'white';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+    }
+
+    ctx.restore();
+}
+
+// Loop Principal
+function gameLoop() {
+    update();
+    draw();
+    requestAnimationFrame(gameLoop);
+}
+
+// Ajustar tela ao redimensionar
+window.addEventListener('resize', () => {
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+});
+
+gameLoop();
+</script>
+</body>
+</html>
